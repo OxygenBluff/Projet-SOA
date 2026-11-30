@@ -1,0 +1,13 @@
+#KEYS: public key inside contracts/ folder is shared, private is NOT shared 
+#Ignore all .pem files (in ANY folder) EXCEPT (!) the contracts/public.pem file 
+*.pem
+!contracts/public.pem 
+
+keys/ 
+
+#IDE 
+target/ 
+.idea/
+*.iml
+.vscode/
+.env
