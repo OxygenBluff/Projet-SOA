@@ -74,7 +74,7 @@
 
 
 
-  <!- Ticket issued -> time to VERIFIY it on every single request -->
+  <!-- Ticket issued -> time to VERIFIY it on every single request -->
 
   <!-- verifyTicket (called by Lab Data on every request) -->
 
