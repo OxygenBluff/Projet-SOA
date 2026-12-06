@@ -19,4 +19,13 @@ public interface SessionRepository extends Repository<GuardedSession, UUID> {
                 WHERE s.status = 'ALIVE' AND s.user_id = excluded.user_id
             """, nativeQuery = true)
     int heartbeat(@Param("sid") UUID sid, @Param("userId") String userId);
+
+    // Use the database clock, as heartbeat() does. Recheck the row as part of the update.
+    @Transactional
+    @Modifying
+    @Query(value = """
+            UPDATE sessions.guarded_sessions SET status = 'DEAD'
+            WHERE status = 'ALIVE' AND last_seen < CURRENT_TIMESTAMP - INTERVAL '6.5 seconds'
+            """, nativeQuery = true)
+    int expireInactiveSessions();
 }

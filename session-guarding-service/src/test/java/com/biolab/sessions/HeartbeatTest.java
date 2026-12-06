@@ -7,6 +7,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
@@ -30,6 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         classes = {SessionGuardingApplication.class, HeartbeatTest.Fixtures.class})
@@ -104,6 +106,48 @@ class HeartbeatTest {
         assertEquals("researcher-42", first.userId());
         assertEquals(200, ping(token).statusCode());
         assertTrue(state(sid).lastSeen().isAfter(first.lastSeen()));
+    }
+
+    @Test
+    void schedulerExpiresOnlyTheSilentSession() throws Exception {
+        UUID silent = UUID.randomUUID();
+        UUID active = UUID.randomUUID();
+        String silentToken = access(silent).compact();
+        String activeToken = access(active).compact();
+        assertEquals(200, ping(silentToken).statusCode());
+        State initial = state(silent);
+        assertEquals(200, ping(activeToken).statusCode());
+
+        // Both sessions belong to the same user. Only the second browser keeps pinging.
+        await().pollInterval(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
+            assertEquals(200, ping(activeToken).statusCode());
+            assertEquals("DEAD", state(silent).status());
+        });
+        assertUnauthorized(ping(silentToken), "SESSION_REJECTED");
+        assertEquals(initial.lastSeen(), state(silent).lastSeen());
+        assertEquals("ALIVE", state(active).status());
+    }
+
+    @Test
+    void expiresOnlyAfterTheSixAndAHalfSecondBoundary(@Autowired SessionRepository sessions) {
+        UUID sid = UUID.randomUUID();
+        tx.executeWithoutResult(transaction -> {
+            sessions.heartbeat(sid, "boundary-test");
+            // CURRENT_TIMESTAMP stays fixed for this transaction, so both boundary checks are exact.
+            db.createNativeQuery("""
+                    UPDATE sessions.guarded_sessions SET last_seen = CURRENT_TIMESTAMP - INTERVAL '6.5 seconds'
+                    WHERE sid = :sid
+                    """).setParameter("sid", sid).executeUpdate();
+            sessions.expireInactiveSessions();
+            assertEquals("ALIVE", state(sid).status());
+            db.createNativeQuery("""
+                    UPDATE sessions.guarded_sessions SET last_seen = last_seen - INTERVAL '1 microsecond'
+                    WHERE sid = :sid
+                    """).setParameter("sid", sid).executeUpdate();
+            sessions.expireInactiveSessions();
+            assertEquals("DEAD", state(sid).status());
+            transaction.setRollbackOnly();
+        });
     }
 
     @Test
