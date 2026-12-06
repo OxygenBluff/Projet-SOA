@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package biolab.audit.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option java_package = "com.biolab.audit.v1";
+option java_multiple_files = true;
+
+service AuditService {
+  // A successful response means Audit committed the event to its journal.
+  // Invalid input or a storage failure returns a non-OK gRPC status.
+  rpc RecordEvent(AuditEvent) returns (AuditAck);
+}
+
+// Send only event metadata. Keep credentials and experiment contents out of all fields.
+message AuditEvent {
+  string service = 1;     // Required. The sending service, e.g. "ticketing-service".
+  string event_type = 2;  // Required. Examples include TICKET_ISSUED and ACCESS_DENIED.
+  google.protobuf.Timestamp timestamp = 3;  // Time at the sender. Audit sets its own received_at.
+
+  // Identifiers are strings. Leave an identifier empty when unknown or inapplicable.
+  string user_id = 4;     // May be empty when the identity token is invalid.
+  string session_id = 5;  // The session's sid.
+  string resource_id = 6;
+  string ticket_id = 7;
+
+  // Ticketing sends "success" for TICKET_ISSUED and "denied" for TICKET_DENIED.
+  string outcome = 8;
+  string reason = 9;  // Denial reason, e.g. CLEARANCE_TOO_LOW.
+  // For TICKET_ISSUED, send granted permissions and duration in minutes.
+  // For TICKETS_REVOKED, set session_id or ticket_id and send the revoked count here.
+  string detail = 10;
+
+  // Lab Data records the attempted action and required permission for a protected request.
+  string action = 11;
+  string permission = 12;
+}
+
+message AuditAck {}
