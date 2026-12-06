@@ -28,6 +28,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.context.DynamicPropertyRegistrar;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -40,6 +41,16 @@ class HeartbeatTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Fixtures {
+        @Bean(destroyMethod = "close")
+        TicketingStub ticketingStub() throws IOException {
+            return new TicketingStub();
+        }
+
+        @Bean
+        DynamicPropertyRegistrar ticketingAddress(TicketingStub ticketing) {
+            return registry -> registry.add("sessions.ticketing-url", ticketing::url);
+        }
+
         @Bean(destroyMethod = "close")
         EmbeddedPostgres postgres() throws IOException {
             return EmbeddedPostgres.start();
@@ -62,6 +73,7 @@ class HeartbeatTest {
     @Autowired EntityManager db;
     @Autowired TransactionTemplate tx;
     @Autowired ObjectMapper json;
+    @Autowired TicketingStub ticketing;
     private final HttpClient browser = HttpClient.newHttpClient();
 
     private JwtBuilder access(UUID sid) {
@@ -126,6 +138,54 @@ class HeartbeatTest {
         assertUnauthorized(ping(silentToken), "SESSION_REJECTED");
         assertEquals(initial.lastSeen(), state(silent).lastSeen());
         assertEquals("ALIVE", state(active).status());
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals(2, revokedCount(silent)));
+        assertFalse(ticketing.calls.containsKey(active));
+    }
+
+    private Integer revokedCount(UUID sid) {
+        return (Integer) db.createNativeQuery("SELECT revoked_count FROM sessions.guarded_sessions WHERE sid = :sid")
+                .setParameter("sid", sid).getSingleResult();
+    }
+
+    @Test
+    void anotherWorkerRecoversAnAbandonedClaim(@Autowired SessionRepository sessions) {
+        UUID sid = UUID.randomUUID();
+        tx.executeWithoutResult(ignored -> {
+            sessions.heartbeat(sid, "restart-test");
+            db.createNativeQuery("""
+                    UPDATE sessions.guarded_sessions SET status = 'DEAD', revocation_due_at = '-infinity'
+                    WHERE sid = :sid
+                    """).setParameter("sid", sid).executeUpdate();
+            assertEquals(sid, sessions.claimPendingRevocation().orElseThrow());
+        });
+        // The first worker stops here. Only its committed claim survives.
+        assertNull(revokedCount(sid));
+        assertFalse(ticketing.calls.containsKey(sid));
+        await().atMost(Duration.ofSeconds(16)).untilAsserted(() -> assertEquals(2, revokedCount(sid)));
+        assertEquals(1, ticketing.calls.get(sid));
+    }
+
+    @Test
+    void retriesUnconfirmedRevocationsAndAcceptsZeroAfterRecovery() throws Exception {
+        UUID sid = UUID.randomUUID();
+        ticketing.replies.put(sid, new TicketingStub.Reply(503, ""));
+        String token = access(sid).compact();
+        assertEquals(200, ping(token).statusCode());
+        tx.executeWithoutResult(ignored -> db.createNativeQuery("""
+                UPDATE sessions.guarded_sessions SET last_seen = CURRENT_TIMESTAMP - INTERVAL '1 minute'
+                WHERE sid = :sid
+                """).setParameter("sid", sid).executeUpdate());
+        await().atMost(Duration.ofSeconds(6)).until(() -> ticketing.calls.getOrDefault(sid, 0) >= 1);
+        assertUnauthorized(ping(token), "SESSION_REJECTED");
+        assertNull(revokedCount(sid));
+
+        // An HTTP 200 without the required count is still an unconfirmed write.
+        ticketing.replies.put(sid, new TicketingStub.Reply(200, ""));
+        await().atMost(Duration.ofSeconds(16)).until(() -> ticketing.calls.get(sid) >= 2);
+        ticketing.replies.put(sid, new TicketingStub.Reply(200, "<t:revokedCount>0</t:revokedCount>"));
+        await().atMost(Duration.ofSeconds(16)).untilAsserted(() -> assertEquals(0, revokedCount(sid)));
+        assertTrue(ticketing.calls.get(sid) >= 3);
+        assertEquals("DEAD", state(sid).status());
     }
 
     @Test

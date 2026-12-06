@@ -1,6 +1,7 @@
 package com.biolab.sessions;
 
 import java.util.UUID;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
@@ -24,8 +25,30 @@ public interface SessionRepository extends Repository<GuardedSession, UUID> {
     @Transactional
     @Modifying
     @Query(value = """
-            UPDATE sessions.guarded_sessions SET status = 'DEAD'
+            UPDATE sessions.guarded_sessions SET status = 'DEAD', revocation_due_at = CURRENT_TIMESTAMP
             WHERE status = 'ALIVE' AND last_seen < CURRENT_TIMESTAMP - INTERVAL '6.5 seconds'
             """, nativeQuery = true)
     int expireInactiveSessions();
+
+    // A short lease lets another worker retry after a crash. Commit before the network call.
+    @Transactional
+    @Query(value = """
+            WITH candidate AS (
+                SELECT sid FROM sessions.guarded_sessions
+                WHERE status = 'DEAD' AND revoked_count IS NULL AND revocation_due_at <= CURRENT_TIMESTAMP
+                ORDER BY revocation_due_at, sid LIMIT 1 FOR UPDATE SKIP LOCKED
+            ), claimed AS (
+                UPDATE sessions.guarded_sessions s SET revocation_due_at = CURRENT_TIMESTAMP + INTERVAL '10 seconds'
+                FROM candidate WHERE s.sid = candidate.sid RETURNING s.sid
+            ) SELECT sid FROM claimed
+            """, nativeQuery = true)
+    Optional<UUID> claimPendingRevocation();
+
+    @Transactional
+    @Modifying
+    @Query(value = """
+            UPDATE sessions.guarded_sessions SET revoked_count = :count
+            WHERE sid = :sid AND status = 'DEAD' AND revoked_count IS NULL
+            """, nativeQuery = true)
+    void confirmRevocation(@Param("sid") UUID sid, @Param("count") int count);
 }
