@@ -28,6 +28,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.annotation.Transactional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -92,14 +93,32 @@ class AuditEndpointTest {
                     AND event_type = 'TICKET_DENIED' AND user_id = '' AND resource_id = 'exp-42'
                     AND outcome = 'denied' AND reason = 'INVALID_IDENTITY_TOKEN' AND event_nanos = 123456789
                 """, Integer.class));
-        assertEquals(0, db.queryForObject("""
-                SELECT count(*) FROM (
-                    SELECT *, lag(hash) OVER (ORDER BY id) AS previous FROM audit.audit_entries
-                ) entries WHERE prev_hash <> coalesce(previous, decode(repeat('00', 32), 'hex'))
-                    OR hash <> sha256(prev_hash || record_send(ROW(
-                        id, received_at, service, event_type, event_seconds, event_nanos,
-                        user_id, session_id, resource_id, ticket_id, outcome, reason, detail, action, permission)))
-                """, Integer.class));
+        assertEquals(Boolean.TRUE, db.queryForObject("SELECT is_valid FROM audit.verify_chain()", Boolean.class));
+    }
+
+    @Test
+    @Transactional
+    void reportsFirstChangedEntryOnAWritableCopy(@Autowired AuditJournal journal) {
+        journal.append(deniedTicket().setDetail("demo-first").build());
+        journal.append(deniedTicket().setDetail("demo-second").build());
+        journal.append(deniedTicket().setDetail("demo-third").build());
+
+        // Run the verifier against a disposable copy. The original keeps its append-only trigger.
+        // The test transaction rolls back the copy and the rename together.
+        db.execute("ALTER TABLE audit.audit_entries RENAME TO original_entries");
+        db.execute("CREATE TABLE audit.audit_entries AS TABLE audit.original_entries");
+        long secondId = db.queryForObject(
+                "SELECT id FROM audit.audit_entries WHERE detail = 'demo-second'", Long.class);
+        db.update("UPDATE audit.audit_entries SET outcome = 'changed' WHERE id >= ?", secondId);
+
+        var result = db.queryForMap("SELECT * FROM audit.verify_chain()");
+        assertEquals(false, result.get("is_valid"));
+        assertEquals(secondId, result.get("first_broken_id"));
+
+        db.execute("DELETE FROM audit.audit_entries");
+        var empty = db.queryForMap("SELECT * FROM audit.verify_chain()");
+        assertEquals(true, empty.get("is_valid"));
+        assertNull(empty.get("first_broken_id"));
     }
 
     @Test
