@@ -1,0 +1,9 @@
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+                  xmlns:t="http://biolab.maxima/ticketing">
+  <soapenv:Header/>
+  <soapenv:Body>
+    <t:revokeTicketsRequest>
+      <t:sessionId>PASTE_SID_HERE</t:sessionId>
+    </t:revokeTicketsRequest>
+  </soapenv:Body>
+</soapenv:Envelope>

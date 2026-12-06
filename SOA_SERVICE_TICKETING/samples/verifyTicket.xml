@@ -1,0 +1,12 @@
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+                  xmlns:t="http://biolab.maxima/ticketing">
+  <soapenv:Header/>
+  <soapenv:Body>
+    <t:verifyTicketRequest>
+      <t:ticketId>PASTE_TICKET_ID_HERE</t:ticketId>
+      <t:userId>PASTE_USER_ID_(JWT_sub)_HERE</t:userId>
+      <t:resourceId>11111111-1111-1111-1111-111111111111</t:resourceId>
+      <t:requiredPermission>READ</t:requiredPermission>
+    </t:verifyTicketRequest>
+  </soapenv:Body>
+</soapenv:Envelope>
