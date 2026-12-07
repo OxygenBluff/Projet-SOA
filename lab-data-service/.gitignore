@@ -13,7 +13,6 @@ application-locl.properties
 .settings
 .springBeans
 .sts4-cache
-.env
 
 ### IntelliJ IDEA ###
 .idea
@@ -21,7 +20,7 @@ application-locl.properties
 *.iml
 *.ipr
 *.log
-*.pem
+*private*.pem
 
 ### NetBeans ###
 /nbproject/private/
@@ -36,8 +35,7 @@ build/
 ### VS Code ###
 .vscode/
 
-### Secrets and local files ###
-*.log
+### Secrets ###
+*private*.pem
 .env
 application-local.properties
-*.pem
