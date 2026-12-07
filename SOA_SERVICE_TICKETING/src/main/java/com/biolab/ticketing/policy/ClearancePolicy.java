@@ -17,6 +17,7 @@ public final class ClearancePolicy {
 
     private ClearancePolicy() { }
 
+    //with this given clearance -> can i get this type of permission ?
     public static boolean allows(int clearance, Permission permission) {
         return switch (permission) {
             case READ -> true;
