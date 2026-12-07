@@ -1,7 +1,8 @@
 package com.biolab.sessions;
 
-import java.util.UUID;
+import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
@@ -47,8 +48,37 @@ public interface SessionRepository extends Repository<GuardedSession, UUID> {
     @Transactional
     @Modifying
     @Query(value = """
-            UPDATE sessions.guarded_sessions SET revoked_count = :count
+            UPDATE sessions.guarded_sessions
+            SET revoked_count = :count, audit_event_at = CURRENT_TIMESTAMP, audit_due_at = CURRENT_TIMESTAMP
             WHERE sid = :sid AND status = 'DEAD' AND revoked_count IS NULL
             """, nativeQuery = true)
     void confirmRevocation(@Param("sid") UUID sid, @Param("count") int count);
+
+    interface PendingPanic {
+        UUID getSid();
+        String getUserId();
+        int getRevokedCount();
+        Instant getEventTime();
+    }
+
+    @Transactional
+    @Query(value = """
+            WITH candidate AS (
+                SELECT sid FROM sessions.guarded_sessions WHERE audit_due_at <= CURRENT_TIMESTAMP
+                ORDER BY audit_due_at, sid LIMIT 1 FOR UPDATE SKIP LOCKED
+            ), claimed AS (
+                UPDATE sessions.guarded_sessions s SET audit_due_at = CURRENT_TIMESTAMP + INTERVAL '10 seconds'
+                FROM candidate WHERE s.sid = candidate.sid
+                RETURNING s.sid, s.user_id, s.revoked_count, s.audit_event_at
+            )
+            SELECT sid, user_id AS "userId", revoked_count AS "revokedCount", audit_event_at AS "eventTime"
+            FROM claimed
+            """, nativeQuery = true)
+    Optional<PendingPanic> claimPendingPanic();
+
+    @Modifying
+    @Transactional
+    @Query(value = "UPDATE sessions.guarded_sessions SET audit_due_at = NULL WHERE sid = :sid AND audit_due_at IS NOT NULL",
+            nativeQuery = true)
+    void confirmPanicRecorded(@Param("sid") UUID sid);
 }

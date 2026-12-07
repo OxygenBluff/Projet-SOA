@@ -42,6 +42,16 @@ class HeartbeatTest {
     @TestConfiguration(proxyBeanMethods = false)
     static class Fixtures {
         @Bean(destroyMethod = "close")
+        AuditStub auditStub() throws IOException {
+            return new AuditStub();
+        }
+
+        @Bean
+        DynamicPropertyRegistrar auditAddress(AuditStub audit) {
+            return registry -> registry.add("sessions.audit-address", audit::address);
+        }
+
+        @Bean(destroyMethod = "close")
         TicketingStub ticketingStub() throws IOException {
             return new TicketingStub();
         }
@@ -74,6 +84,7 @@ class HeartbeatTest {
     @Autowired TransactionTemplate tx;
     @Autowired ObjectMapper json;
     @Autowired TicketingStub ticketing;
+    @Autowired AuditStub audit;
     private final HttpClient browser = HttpClient.newHttpClient();
 
     private JwtBuilder access(UUID sid) {
@@ -160,6 +171,7 @@ class HeartbeatTest {
         });
         // The first worker stops here. Only its committed claim survives.
         assertNull(revokedCount(sid));
+        assertFalse(audit.attempts.containsKey(sid));
         assertFalse(ticketing.calls.containsKey(sid));
         await().atMost(Duration.ofSeconds(16)).untilAsserted(() -> assertEquals(2, revokedCount(sid)));
         assertEquals(1, ticketing.calls.get(sid));
@@ -178,6 +190,7 @@ class HeartbeatTest {
         await().atMost(Duration.ofSeconds(6)).until(() -> ticketing.calls.getOrDefault(sid, 0) >= 1);
         assertUnauthorized(ping(token), "SESSION_REJECTED");
         assertNull(revokedCount(sid));
+        assertFalse(audit.attempts.containsKey(sid));
 
         // An HTTP 200 without the required count is still an unconfirmed write.
         ticketing.replies.put(sid, new TicketingStub.Reply(200, ""));
@@ -186,6 +199,37 @@ class HeartbeatTest {
         await().atMost(Duration.ofSeconds(16)).untilAsserted(() -> assertEquals(0, revokedCount(sid)));
         assertTrue(ticketing.calls.get(sid) >= 3);
         assertEquals("DEAD", state(sid).status());
+        await().atMost(Duration.ofSeconds(5)).until(() -> audit.attempts.containsKey(sid)
+                && !audit.attempts.get(sid).isEmpty());
+        assertEquals("revoked=0", audit.attempts.get(sid).get(0).getDetail());
+    }
+
+    @Test
+    void retriesTheSamePanicEventWithoutRevokingTwice() throws Exception {
+        UUID sid = UUID.randomUUID();
+        audit.unavailable.add(sid);
+        assertEquals(200, ping(access(sid).compact()).statusCode());
+        tx.executeWithoutResult(ignored -> db.createNativeQuery("""
+                UPDATE sessions.guarded_sessions SET last_seen = CURRENT_TIMESTAMP - INTERVAL '1 minute'
+                WHERE sid = :sid
+                """).setParameter("sid", sid).executeUpdate());
+
+        await().atMost(Duration.ofSeconds(6)).until(() -> !audit.attempts.getOrDefault(sid, List.of()).isEmpty());
+        assertEquals(2, revokedCount(sid));
+        var first = audit.attempts.get(sid).get(0);
+        assertEquals("PANIC_TRIGGERED", first.getEventType());
+        assertEquals("session-guarding-service", first.getService());
+        assertEquals("researcher-42", first.getUserId());
+        assertEquals("HEARTBEAT_TIMEOUT", first.getReason());
+        assertEquals("revoked=2", first.getDetail());
+        assertTrue(first.hasTimestamp());
+        audit.unavailable.remove(sid);
+        await().atMost(Duration.ofSeconds(16)).until(() -> (Boolean) db.createNativeQuery("""
+                SELECT audit_event_at IS NOT NULL AND audit_due_at IS NULL
+                FROM sessions.guarded_sessions WHERE sid = :sid
+                """).setParameter("sid", sid).getSingleResult());
+        assertEquals(List.of(first, first), audit.attempts.get(sid));
+        assertEquals(1, ticketing.calls.get(sid));
     }
 
     @Test
