@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Ticketing Service contract (SOAP) - BioLab: Maxima
+  Operations: issueTicket, verifyTicket, revokeTickets
+  Spring WS maps an operation by its root element: xxxRequest -> xxxResponse.
+  WS-Security (signature/username token) lives in the SOAP header, NOT in this file.
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:tns="http://biolab.maxima/ticketing"
+           targetNamespace="http://biolab.maxima/ticketing"
+           elementFormDefault="qualified">
+
+  <!-- ===== Shared types ===== -->
+
+  <xs:simpleType name="Permission">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="READ"/>
+      <xs:enumeration value="WRITE"/>
+      <xs:enumeration value="EXPORT"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Why a ticket was refused. Lab Data maps: UNKNOWN/EXPIRED/REVOKED -> 401,
+       WRONG_USER/WRONG_RESOURCE/MISSING_PERMISSION -> 403 -->
+  <xs:simpleType name="DenyReason">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="UNKNOWN_TICKET"/>
+      <xs:enumeration value="EXPIRED"/>
+      <xs:enumeration value="REVOKED"/>
+      <xs:enumeration value="WRONG_USER"/>
+      <xs:enumeration value="WRONG_RESOURCE"/>
+      <xs:enumeration value="MISSING_PERMISSION"/>
+      <xs:enumeration value="CLEARANCE_TOO_LOW"/>
+      <xs:enumeration value="INVALID_IDENTITY_TOKEN"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- ===== issueTicket (called by the client) ===== -->
+
+  <xs:element name="issueTicketRequest">
+    <xs:complexType>
+      <xs:sequence>
+        <!-- The identity JWT from Auth. userId, clearance and sid are read from it
+             after checking its signature, so the caller cannot claim another identity. -->
+        <xs:element name="identityToken" type="xs:string"/>
+        <xs:element name="resourceId" type="xs:string"/>
+        <xs:element name="permission" type="tns:Permission" minOccurs="1" maxOccurs="3"/>
+        <xs:element name="durationMinutes" type="xs:int"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="issueTicketResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="granted" type="xs:boolean"/>
+        <xs:element name="ticketId" type="xs:string" minOccurs="0"/>
+        <xs:element name="permission" type="tns:Permission" minOccurs="0" maxOccurs="3"/>
+        <xs:element name="expiresAt" type="xs:dateTime" minOccurs="0"/>
+        <xs:element name="reason" type="tns:DenyReason" minOccurs="0"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ===== verifyTicket (called by Lab Data on every request) ===== -->
+
+  <xs:element name="verifyTicketRequest">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="ticketId" type="xs:string"/>
+        <xs:element name="userId" type="xs:string"/>
+        <xs:element name="resourceId" type="xs:string"/>
+        <xs:element name="requiredPermission" type="tns:Permission"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="verifyTicketResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="valid" type="xs:boolean"/>
+        <xs:element name="permission" type="tns:Permission" minOccurs="0" maxOccurs="3"/>
+        <xs:element name="expiresAt" type="xs:dateTime" minOccurs="0"/>
+        <xs:element name="reason" type="tns:DenyReason" minOccurs="0"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ===== revokeTickets (called by Session Guarding on panic / logout) ===== -->
+
+  <xs:element name="revokeTicketsRequest">
+    <xs:complexType>
+      <xs:choice>
+        <xs:element name="sessionId" type="xs:string"/>
+        <xs:element name="ticketId" type="xs:string"/>
+      </xs:choice>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="revokeTicketsResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="revokedCount" type="xs:int"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+</xs:schema>
