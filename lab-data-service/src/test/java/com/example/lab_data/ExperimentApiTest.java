@@ -6,10 +6,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -34,9 +35,6 @@ class ExperimentApiTest {
 
     @MockitoBean
     AuditPublisher audit;
-
-    @MockitoBean
-    JwtDecoder jwtDecoder;   // no real key needed: jwt() fakes the authenticated user
 
     /** A logged-in user "user-1" with the given clearance. */
     private static RequestPostProcessor user(int clearance) {
@@ -195,5 +193,14 @@ class ExperimentApiTest {
         verify(audit).publish(argThat(e -> e.eventType().equals("ACCESS_DENIED")
                 && e.resourceId().equals(id)
                 && e.userId().equals("user-1")));
+    }
+    @Test
+    void corsPreflightFromAngularIsAllowed() throws Exception {
+        mvc.perform(options("/experiments")
+                        .header("Origin", "http://localhost:4200")
+                        .header("Access-Control-Request-Method", "GET")
+                        .header("Access-Control-Request-Headers", "authorization,x-ticket-id"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:4200"));
     }
 }
