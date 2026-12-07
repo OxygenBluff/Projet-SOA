@@ -6,6 +6,7 @@ import com.example.lab_data.exception.TicketForbiddenException;
 import com.example.lab_data.exception.TicketInvalidException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -18,7 +19,6 @@ import java.util.regex.Pattern;
 public class TicketInterceptor implements HandlerInterceptor {
 
     public static final String TICKET_HEADER = "X-Ticket-Id";
-    String userId = SecurityContextHolder.getContext().getAuthentication().getName();
 
     private static final Pattern EXPERIMENT_PATH = Pattern.compile("^/experiments/([^/]+).*$");
 
@@ -39,10 +39,9 @@ public class TicketInterceptor implements HandlerInterceptor {
         Matcher m = EXPERIMENT_PATH.matcher(path);
         String resourceId = m.matches() ? m.group(1) : null;
 
-        String userId = request.getHeader(USER_HEADER);
-        if (userId == null || userId.isBlank()) {
-            userId = "dev-user";
-        }
+        // The user is the "sub" of the JWT already validated by Spring Security
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String userId = (auth != null) ? auth.getName() : "anonymous";
 
         String ticketId = request.getHeader(TICKET_HEADER);
         if (ticketId == null || ticketId.isBlank()) {

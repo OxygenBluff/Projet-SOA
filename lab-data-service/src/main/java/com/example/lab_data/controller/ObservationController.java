@@ -5,6 +5,8 @@ import com.example.lab_data.dto.ObservationResponse;
 import com.example.lab_data.service.ObservationService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -28,7 +30,8 @@ public class ObservationController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ObservationResponse add(@PathVariable UUID experimentId,
-                              @Valid @RequestBody ObservationRequest request) {
-        return ObservationResponse.from(service.add(experimentId, request, "dev-user"));
+                                   @Valid @RequestBody ObservationRequest request,
+                                   @AuthenticationPrincipal Jwt jwt) {
+        return ObservationResponse.from(service.add(experimentId, request, jwt.getSubject()));
     }
 }
