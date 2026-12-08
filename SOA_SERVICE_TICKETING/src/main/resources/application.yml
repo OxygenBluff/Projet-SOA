@@ -1,0 +1,21 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: ticketing-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/biolab?currentSchema=tickets}
+    username: ${DB_USER:biolab}
+    password: ${DB_PASSWORD:biolab}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        default_schema: tickets
+
+ticketing:
+  jwt:
+    # Auth's PUBLIC key (never the private one). Relative to the folder the app starts from.
+    public-key-path: ${JWT_PUBLIC_KEY_PATH:../contracts/public.pem}
