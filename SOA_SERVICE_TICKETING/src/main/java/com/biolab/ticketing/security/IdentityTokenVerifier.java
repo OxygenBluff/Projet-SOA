@@ -15,14 +15,17 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 
-/**
- * Verifies the identity JWT issued by Auth, locally, with Auth's PUBLIC key.
- * Never calls Auth. Checks the signature and the expiry (the parser does both).
- */
+
+//Verifying the JWT token, the header.payload part is SIGNED in the JWT , the signature is the 3rd part
+//Verification steps
+//1-split the token part s
+//2-hash the header.payload (SHA 256)
+//use the PUBLIC key to oopen the signature -> get the the original hash
+//compare the two hashes , if same the JWT is legit
 @Component
 public class IdentityTokenVerifier {
 
-    /** What we need from the token. */
+    //what's needed from the token
     public record Identity(String userId, int clearance, String sessionId) { }
 
     private final PublicKey publicKey;
@@ -31,19 +34,22 @@ public class IdentityTokenVerifier {
         this.publicKey = loadPublicKey(publicKeyPath);
     }
 
-    /** Empty if the token is missing, forged, expired, a refresh token, or lacks a needed claim. */
+    // Empty (Optional) if the token is missing, forged, expired, a refresh token, or lacks a needed claim
     public Optional<Identity> verify(String token) {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
         try {
-            Claims claims = Jwts.parser()
-                    .verifyWith(publicKey)
-                    .build()
+            Claims claims = Jwts.parser()//built in jwt aprser
+                    .verifyWith(publicKey)//RSA -> verify with the PUBLIC key
+                    .build()//the parser
+                    //now the real functions : parse the claims = Split + check signature and expiry..
+                    //-> throws a bunch of exceptiosn
                     .parseSignedClaims(token.trim())
-                    .getPayload();
+                    .getPayload(); // the CLAIMS: getSubject, getClearance..
 
-            // a refresh token must never be accepted as proof of identity here
+            // refresh token  = NOT A PROOF
+            //WHY -> refresh token lasts.. 7 days.. a proof of indetity for 7 days is crazy
             if ("refresh".equals(claims.get("type", String.class))) {
                 return Optional.empty();
             }

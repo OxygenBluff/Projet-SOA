@@ -14,6 +14,7 @@ import javax.xml.datatype.DatatypeConfigurationException;
 import javax.xml.datatype.DatatypeFactory;
 import javax.xml.datatype.XMLGregorianCalendar;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +33,7 @@ import com.biolab.ticketing.ws.RevokeTicketsResponse;
 import com.biolab.ticketing.ws.VerifyTicketRequest;
 import com.biolab.ticketing.ws.VerifyTicketResponse;
 
+@RequiredArgsConstructor
 @Service
 public class TicketService {
 
@@ -43,19 +45,16 @@ public class TicketService {
             throw new IllegalStateException(e);
         }
     }
+    //the SOAP response -> expiresAT -> XSD type is GregorianCalendar !!  (xs:dateTime)
+    //but ticket -> Instant type , Must convert
+    //only way to create an XML Gregorian type -> DataTypeFactory !
 
     private final TicketRepository repository;
     private final IdentityTokenVerifier verifier;
     private final AuditPublisher audit;
     private final Clock clock;
 
-    public TicketService(TicketRepository repository, IdentityTokenVerifier verifier,
-                         AuditPublisher audit, Clock clock) {
-        this.repository = repository;
-        this.verifier = verifier;
-        this.audit = audit;
-        this.clock = clock;
-    }
+
 
     // 1- Issue a new Ticket
 
@@ -74,6 +73,7 @@ public class TicketService {
             return denyIssue(who.userId(), resourceId, DenyReason.WRONG_RESOURCE);
         }
         Set<Permission> wanted = new LinkedHashSet<>(request.getPermission());
+        //why linked hash set -> just remebers the order of the permissions, a hash would also work same way
         if (wanted.isEmpty()) {
             return denyIssue(who.userId(), resourceId, DenyReason.MISSING_PERMISSION);
         }
@@ -85,7 +85,7 @@ public class TicketService {
             }
         }
 
-        // 4. how long? (clamped to the maximum for this clearance)
+        // 4. how long? (clamped to the max allowed in policy)
         int minutes = ClearancePolicy.clampDuration(who.clearance(), request.getDurationMinutes());
         Instant now = clock.instant();
         Ticket ticket = new Ticket(who.userId(), who.sessionId(), resourceId, wanted,
